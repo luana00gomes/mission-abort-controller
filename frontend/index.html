@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mission Abort Controller</title>
+<style>
+:root {
+  --bg:      #0f172a;
+  --surface: #1e293b;
+  --border:  #334155;
+  --text:    #e2e8f0;
+  --muted:   #94a3b8;
+  --dim:     #475569;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Header ─────────────────── */
+header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 11px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  position: sticky; top: 0; z-index: 10;
+}
+.header-left { display: flex; align-items: center; gap: 12px; }
+.title { font-size: 15px; font-weight: 700; }
+.title sub { font-size: 10px; font-weight: 400; color: var(--muted); margin-left: 8px; vertical-align: middle; }
+.cycle-pill {
+  font-family: monospace; font-size: 11px; color: var(--dim);
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 4px; padding: 3px 9px;
+  max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.conn-pill {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11px; font-weight: 600; letter-spacing: .04em;
+  color: var(--muted); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 20px; padding: 4px 10px;
+  transition: all .3s;
+}
+.conn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); transition: background .3s, box-shadow .3s; }
+.conn-pill.connected  { color: #86efac; border-color: #166534; }
+.conn-pill.connected  .conn-dot { background: #22c55e; box-shadow: 0 0 6px #22c55e99; }
+.conn-pill.connecting { color: #fde68a; border-color: #451a03; }
+.conn-pill.connecting .conn-dot { background: #f59e0b; animation: blink 1s infinite; }
+.conn-pill.error      { color: #fca5a5; border-color: #450a0a; }
+.conn-pill.error      .conn-dot { background: #ef4444; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.3} }
+
+/* ── Main ────────────────────── */
+main { flex:1; padding: 18px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 1100px; width: 100%; margin: 0 auto; }
+
+/* ── Cards ───────────────────── */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 15px 20px; }
+.lbl { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); margin-bottom: 11px; }
+
+/* ── State flow ──────────────── */
+.flow-scroll { overflow-x: auto; padding-bottom: 2px; }
+.flow { display: flex; align-items: center; gap: 4px; min-width: max-content; }
+.snode {
+  padding: 5px 13px; border-radius: 20px; font-size: 11px; font-weight: 700;
+  letter-spacing: .05em; border: 2px solid var(--border); color: var(--dim);
+  background: var(--bg); transition: all .25s; white-space: nowrap;
+}
+.sarr { color: #334155; font-size: 13px; padding: 0 2px; flex-shrink: 0; }
+.sarr.warn { color: #451a03; }
+
+.snode.active[data-s="IDLE"]            { color:#cbd5e1; border-color:#64748b; background:#1e293b; }
+.snode.active[data-s="RUNNING"]         { color:#86efac; border-color:#22c55e; background:#052e16; box-shadow:0 0 14px #22c55e33; }
+.snode.active[data-s="ABORT_REQUESTED"] { color:#fde68a; border-color:#f59e0b; background:#431407; box-shadow:0 0 14px #f59e0b33; }
+.snode.active[data-s="ABORTING"]        { color:#fca5a5; border-color:#ef4444; background:#450a0a; box-shadow:0 0 14px #ef444433; }
+.snode.active[data-s="MITIGATING"]      { color:#fca5a5; border-color:#dc2626; background:#450a0a; box-shadow:0 0 14px #dc262633; }
+.snode.active[data-s="RESETTING"]       { color:#93c5fd; border-color:#3b82f6; background:#0c1a3a; box-shadow:0 0 14px #3b82f633; }
+.snode.active[data-s="ABORTED"]         { color:#d8b4fe; border-color:#a855f7; background:#2e1065; box-shadow:0 0 14px #a855f733; }
+.snode.active[data-s="ERROR"]           { color:#fca5a5; border-color:#ef4444; background:#450a0a; animation:errglow 1.2s infinite; }
+@keyframes errglow { 0%,100%{box-shadow:0 0 10px #ef444455} 50%{box-shadow:0 0 22px #ef4444bb} }
+
+/* ── Mission progress ────────── */
+.mission-bar-wrap {
+  height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden;
+  border: 1px solid var(--border); margin-top: 8px;
+}
+.mission-bar-fill {
+  height: 100%; width: 0; background: #22c55e;
+  transition: width .18s ease, background .3s;
+  border-radius: 4px;
+}
+.mission-bar-fill.aborting { background: #ef4444; }
+.mission-info { display: flex; justify-content: space-between; margin-top: 5px; font-size: 11px; color: var(--muted); }
+
+/* ── Middle row ──────────────── */
+.mid { display: grid; grid-template-columns: 240px 1fr; gap: 14px; }
+@media(max-width:640px){ .mid{grid-template-columns:1fr;} }
+
+/* ── Controls ────────────────── */
+.btn-col { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }
+.btn {
+  width: 100%; padding: 9px 0; border-radius: 6px; border: none;
+  font-size: 13px; font-weight: 700; cursor: pointer;
+  transition: opacity .15s, transform .1s; letter-spacing: .02em;
+}
+.btn:active:not(:disabled) { transform: scale(.98); }
+.btn:disabled { opacity: .28; cursor: not-allowed; }
+.btn-start   { background:#166534; color:#86efac; }
+.btn-start:not(:disabled):hover   { background:#15803d; }
+.btn-abort   { background:#7f1d1d; color:#fca5a5; }
+.btn-abort:not(:disabled):hover   { background:#991b1b; }
+.btn-recover { background:#1e3a5f; color:#93c5fd; }
+.btn-recover:not(:disabled):hover { background:#1d4ed8; }
+
+/* ── Metrics ─────────────────── */
+.metrics3 { display: grid; grid-template-columns: repeat(3,1fr); gap: 10px; }
+.mtile { background:var(--bg); border:1px solid var(--border); border-radius:6px; padding:14px 12px; text-align:center; }
+.mlbl { font-size:9px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--dim); margin-bottom:5px; }
+.mval { font-size:22px; font-weight:800; font-variant-numeric:tabular-nums; color:var(--muted); line-height:1; transition:color .3s; }
+.mval.ok   { color:#86efac; }
+.mval.warn { color:#fde68a; }
+.mval.crit { color:#fca5a5; }
+.munit { font-size:10px; color:var(--dim); margin-top:3px; }
+
+/* ── Benchmark section ───────── */
+#bench-card { display: none; }
+.bench-top { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:10px; }
+.bench-pct { font-size:24px; font-weight:800; color:#86efac; font-variant-numeric:tabular-nums; }
+.bench-sub { font-size:11px; color:var(--muted); }
+.bench-bar-wrap { height:10px; background:var(--bg); border-radius:5px; overflow:hidden; border:1px solid var(--border); }
+.bench-bar-fill { height:100%; width:0; background:linear-gradient(90deg,#22c55e,#3b82f6); border-radius:5px; transition:width .3s ease; }
+.bench-stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:10px; }
+.bstat { background:var(--bg); border:1px solid var(--border); border-radius:5px; padding:9px; text-align:center; }
+.bstat-lbl { font-size:9px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin-bottom:3px; }
+.bstat-val { font-size:15px; font-weight:700; color:var(--muted); font-variant-numeric:tabular-nums; }
+
+/* ── Event log ───────────────── */
+.log-top { display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap: 8px; }
+.log-count { color:var(--dim); font-size:11px; }
+.log-actions { display:flex; gap:6px; align-items:center; }
+.btn-sm {
+  padding:3px 9px; border-radius:4px; border:1px solid var(--border);
+  background:transparent; color:var(--dim); font-size:11px; cursor:pointer;
+  transition:color .15s, border-color .15s, background .15s;
+}
+.btn-sm:hover { color:var(--text); border-color:#64748b; }
+.btn-sm.active { background:#334155; color:var(--text); border-color:#64748b; }
+
+.log-box {
+  height:320px; overflow-y:auto; background:var(--bg);
+  border:1px solid var(--border); border-radius:6px; padding:5px 0;
+}
+.log-box::-webkit-scrollbar { width:5px; }
+.log-box::-webkit-scrollbar-thumb { background:#334155; border-radius:3px; }
+.log-empty { padding:55px 20px; text-align:center; color:var(--dim); font-size:12px; }
+
+.log-entry {
+  display:grid; grid-template-columns:84px 148px 1fr;
+  gap:8px; align-items:baseline;
+  padding:5px 14px; border-left:3px solid transparent;
+  transition:background .1s; font-size:12px;
+}
+.log-entry:hover { background:#ffffff08; }
+.log-entry.t-state_changed    { border-left-color:#334155; }
+.log-entry.t-abort_requested  { border-left-color:#f59e0b; }
+.log-entry.t-abort_started    { border-left-color:#ef4444; }
+.log-entry.t-abort_completed  { border-left-color:#a855f7; }
+.log-entry.t-abort_error      { border-left-color:#dc2626; }
+.log-entry.t-benchmark_progress { border-left-color:#3b82f6; }
+
+.log-time { font-family:monospace; font-size:10px; color:var(--dim); }
+.log-badge {
+  display:inline-block; padding:2px 7px; border-radius:3px;
+  font-size:10px; font-weight:700; letter-spacing:.03em; text-transform:uppercase; white-space:nowrap;
+}
+.b-state_changed      { background:#1e293b; color:#94a3b8; }
+.b-abort_requested    { background:#431407; color:#fde68a; }
+.b-abort_started      { background:#450a0a; color:#fca5a5; }
+.b-abort_completed    { background:#2e1065; color:#d8b4fe; }
+.b-abort_error        { background:#450a0a; color:#fca5a5; }
+.b-benchmark_progress { background:#0c1a3a; color:#93c5fd; }
+.b-waypoint_progress  { background:#052e16; color:#86efac; }
+.log-entry.t-waypoint_progress { border-left-color:#22c55e; }
+
+.log-detail { color:var(--muted); line-height:1.4; }
+.log-detail b { color:var(--text); font-weight:600; }
+.log-detail .uuid { color:var(--dim); font-family:monospace; font-size:10px; }
+.log-detail .hi { color:#86efac; font-weight:600; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <div class="title">
+      ⚡ Mission Abort Controller
+      <sub>UFSC TCC · Luana Gomes</sub>
+    </div>
+    <div class="cycle-pill" id="cycle-pill">Sem ciclo ativo</div>
+  </div>
+  <div class="conn-pill connecting" id="conn-pill">
+    <div class="conn-dot"></div>
+    <span id="conn-label">Conectando…</span>
+  </div>
+</header>
+
+<main>
+
+  <!-- State flow + mission progress -->
+  <div class="card">
+    <div class="lbl">Fluxo de Estados</div>
+    <div class="flow-scroll">
+      <div class="flow" id="flow">
+        <div class="snode active" data-s="IDLE">IDLE</div>
+        <div class="sarr">→</div>
+        <div class="snode" data-s="RUNNING">RUNNING</div>
+        <div class="sarr">→</div>
+        <div class="snode" data-s="ABORT_REQUESTED">ABORT_REQUESTED</div>
+        <div class="sarr">→</div>
+        <div class="snode" data-s="ABORTING">ABORTING</div>
+        <div class="sarr">→</div>
+        <div class="snode" data-s="MITIGATING">MITIGATING</div>
+        <div class="sarr">→</div>
+        <div class="snode" data-s="RESETTING">RESETTING</div>
+        <div class="sarr">→</div>
+        <div class="snode" data-s="ABORTED">ABORTED</div>
+        <div class="sarr warn" style="margin-left:18px">⚠</div>
+        <div class="snode" data-s="ERROR">ERROR</div>
+      </div>
+    </div>
+    <!-- Mission waypoint progress (shown during simulation) -->
+    <div id="mission-progress" style="display:none">
+      <div class="mission-bar-wrap">
+        <div class="mission-bar-fill" id="mission-fill"></div>
+      </div>
+      <div class="mission-info">
+        <span id="mission-label">Waypoint 0 / 50</span>
+        <span id="mission-pct">0%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Benchmark progress (shown only during benchmark) -->
+  <div class="card" id="bench-card">
+    <div class="bench-top">
+      <div>
+        <div class="lbl" style="margin:0">Benchmark em Andamento</div>
+        <div class="bench-sub" id="bench-sub">Iniciando…</div>
+      </div>
+      <div class="bench-pct" id="bench-pct">0%</div>
+    </div>
+    <div class="bench-bar-wrap">
+      <div class="bench-bar-fill" id="bench-fill"></div>
+    </div>
+    <div class="bench-stats">
+      <div class="bstat">
+        <div class="bstat-lbl">Ciclo</div>
+        <div class="bstat-val" id="b-cycle">0 / 0</div>
+      </div>
+      <div class="bstat">
+        <div class="bstat-lbl">Reação média</div>
+        <div class="bstat-val" id="b-avg-r">— ms</div>
+      </div>
+      <div class="bstat">
+        <div class="bstat-lbl">Total médio</div>
+        <div class="bstat-val" id="b-avg-t">— ms</div>
+      </div>
+      <div class="bstat">
+        <div class="bstat-lbl">ETA</div>
+        <div class="bstat-val" id="b-eta">—</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Controls + Metrics -->
+  <div class="mid">
+
+    <div class="card">
+      <div class="lbl">Controles</div>
+      <div class="btn-col">
+        <button class="btn btn-start"   id="btn-start"   onclick="doStart()">▶  Iniciar Missão</button>
+        <button class="btn btn-abort"   id="btn-abort"   onclick="doAbort()"   disabled>✕  Abortar</button>
+        <button class="btn btn-recover" id="btn-recover" onclick="doRecover()" disabled>↺  Recuperar</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="lbl">Métricas do Ciclo</div>
+      <div class="metrics3">
+        <div class="mtile">
+          <div class="mlbl">Tempo de Reação</div>
+          <div class="mval" id="m-reaction">—</div>
+          <div class="munit">ms</div>
+        </div>
+        <div class="mtile">
+          <div class="mlbl">Mitigação</div>
+          <div class="mval" id="m-mitigation">—</div>
+          <div class="munit">ms</div>
+        </div>
+        <div class="mtile">
+          <div class="mlbl">Total do Aborto</div>
+          <div class="mval" id="m-total">—</div>
+          <div class="munit">ms</div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Event log -->
+  <div class="card">
+    <div class="log-top">
+      <div class="lbl" style="margin:0">
+        Eventos SSE&nbsp;<span class="log-count" id="log-count">(0 eventos)</span>
+      </div>
+      <div class="log-actions">
+        <button class="btn-sm active" id="filter-all"     onclick="setFilter('all')">Todos</button>
+        <button class="btn-sm"        id="filter-compact" onclick="setFilter('compact')">Conciso</button>
+        <button class="btn-sm"        onclick="clearLog()">Limpar</button>
+      </div>
+    </div>
+    <div class="log-box" id="log-box">
+      <div class="log-empty" id="log-empty">Aguardando conexão SSE…</div>
+    </div>
+  </div>
+
+</main>
+
+<script>
+// ── Config ─────────────────────────────────────────────────────
+const MAX_LOG = 250;
+const COMPACT_HIDE = new Set(['state_changed', 'waypoint_progress', 'ping']);
+
+// ── State ──────────────────────────────────────────────────────
+let logFilter   = 'all';
+let eventCount  = 0;
+let benchRunning = false;
+let benchStart  = null;
+let benchReactions = [], benchTotals = [];
+let missionTotal = 0;
+
+// ── Connection ─────────────────────────────────────────────────
+function setConn(cls, label) {
+  document.getElementById('conn-pill').className = `conn-pill ${cls}`;
+  document.getElementById('conn-label').textContent = label;
+}
+
+// ── State flow ─────────────────────────────────────────────────
+function updateState(state) {
+  document.querySelectorAll('#flow .snode').forEach(n =>
+    n.classList.toggle('active', n.dataset.s === state)
+  );
+  updateButtons(state);
+
+  // Show/hide mission progress bar
+  const mp = document.getElementById('mission-progress');
+  if (state === 'RUNNING') {
+    mp.style.display = '';
+    document.getElementById('mission-fill').classList.remove('aborting');
+  } else if (['ABORTING','MITIGATING','RESETTING'].includes(state)) {
+    mp.style.display = '';
+    document.getElementById('mission-fill').classList.add('aborting');
+  } else {
+    mp.style.display = 'none';
+    missionTotal = 0;
+    document.getElementById('mission-fill').style.width = '0%';
+  }
+}
+
+// ── Buttons ────────────────────────────────────────────────────
+function updateButtons(state) {
+  const locked = benchRunning;
+  document.getElementById('btn-start').disabled   = locked || state !== 'IDLE';
+  document.getElementById('btn-abort').disabled   = locked || state !== 'RUNNING';
+  document.getElementById('btn-recover').disabled = locked || state !== 'ABORTED';
+}
+
+// ── Cycle ID ───────────────────────────────────────────────────
+function updateCycleId(id) {
+  document.getElementById('cycle-pill').textContent =
+    id ? `abort_id: ${id}` : 'Sem ciclo ativo';
+}
+
+// ── Metrics ────────────────────────────────────────────────────
+function setMVal(id, v, warn, crit) {
+  const el = document.getElementById(id);
+  if (v == null) { el.textContent = '—'; el.className = 'mval'; return; }
+  el.textContent = v.toFixed(3);
+  el.className = 'mval' + (crit!=null && v>=crit ? ' crit' : warn!=null && v>=warn ? ' warn' : ' ok');
+}
+function updateMetrics(m) {
+  if (!m) return;
+  setMVal('m-reaction',   m.t_reaction_ms,    250, 500);
+  setMVal('m-mitigation', m.t_mitigation_ms,  null, null);
+  setMVal('m-total',      m.t_abort_total_ms, null, null);
+}
+function clearMetrics() {
+  ['m-reaction','m-mitigation','m-total'].forEach(id => {
+    document.getElementById(id).textContent = '—';
+    document.getElementById(id).className = 'mval';
+  });
+}
+
+// ── Mission waypoint progress ──────────────────────────────────
+function updateMissionProgress(current, total) {
+  missionTotal = total;
+  const pct = total > 0 ? (current / total * 100) : 0;
+  document.getElementById('mission-fill').style.width = pct + '%';
+  document.getElementById('mission-label').textContent = `Waypoint ${current} / ${total}`;
+  document.getElementById('mission-pct').textContent   = pct.toFixed(1) + '%';
+}
+
+// ── Benchmark ──────────────────────────────────────────────────
+function benchStarted(total) {
+  benchRunning = true;
+  benchStart   = Date.now();
+  benchReactions = []; benchTotals = [];
+  document.getElementById('bench-card').style.display = '';
+  document.getElementById('b-cycle').textContent = `0 / ${total}`;
+  document.getElementById('bench-pct').textContent = '0%';
+  document.getElementById('bench-sub').textContent = 'Iniciando…';
+  document.getElementById('bench-fill').style.width = '0%';
+  updateButtons('RUNNING');   // lock all buttons
+  setFilter('compact');       // auto-compact during benchmark
+}
+
+function benchProgress(current, total, metrics) {
+  const pct = (current / total * 100);
+  document.getElementById('bench-fill').style.width = pct + '%';
+  document.getElementById('bench-pct').textContent  = pct.toFixed(1) + '%';
+  document.getElementById('b-cycle').textContent    = `${current} / ${total}`;
+
+  if (metrics) {
+    benchReactions.push(metrics.t_reaction_ms);
+    benchTotals.push(metrics.t_abort_total_ms);
+    const avgR = benchReactions.reduce((a,b)=>a+b,0) / benchReactions.length;
+    const avgT = benchTotals.reduce((a,b)=>a+b,0)    / benchTotals.length;
+    document.getElementById('b-avg-r').textContent = avgR.toFixed(2) + ' ms';
+    document.getElementById('b-avg-t').textContent = avgT.toFixed(2) + ' ms';
+  }
+
+  const elapsed = (Date.now() - benchStart) / 1000;
+  const rate    = current / elapsed;
+  if (rate > 0) {
+    const rem = Math.ceil((total - current) / rate);
+    document.getElementById('b-eta').textContent =
+      rem >= 60 ? `${Math.floor(rem/60)}m ${rem%60}s` : `${rem}s`;
+  }
+
+  const done = Math.round(pct);
+  document.getElementById('bench-sub').textContent =
+    `${done}% concluído · ${elapsed.toFixed(0)}s decorridos`;
+}
+
+function benchCompleted(total) {
+  benchRunning = false;
+  document.getElementById('bench-pct').textContent = '100%';
+  document.getElementById('bench-fill').style.width = '100%';
+  document.getElementById('bench-sub').textContent  =
+    `✓ ${total} ciclos concluídos · gráfico salvo em benchmark_results.png`;
+  document.getElementById('b-eta').textContent = '—';
+  updateButtons('IDLE');
+  setTimeout(() => { document.getElementById('bench-card').style.display = 'none'; }, 8000);
+}
+
+// ── Log filter ─────────────────────────────────────────────────
+function setFilter(f) {
+  logFilter = f;
+  document.getElementById('filter-all').classList.toggle('active',     f === 'all');
+  document.getElementById('filter-compact').classList.toggle('active', f === 'compact');
+  // Show/hide existing entries
+  document.querySelectorAll('.log-entry').forEach(el => {
+    const type = el.dataset.type || '';
+    el.style.display = (f === 'compact' && COMPACT_HIDE.has(type)) ? 'none' : '';
+  });
+}
+
+// ── Event log ──────────────────────────────────────────────────
+function fmtTime(ts) {
+  const d = ts ? new Date(ts * 1000) : new Date();
+  return d.toTimeString().slice(0,8) + '.' + String(d.getMilliseconds()).padStart(3,'0');
+}
+function esc(s) { return String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function buildDetail(ev) {
+  const p = [];
+  if (ev.state)    p.push(`→ <b>${esc(ev.state)}</b>`);
+  if (ev.type === 'abort_started' && ev.t_reaction_ms != null)
+    p.push(`reação <b>${ev.t_reaction_ms.toFixed(3)} ms</b>`);
+  if (ev.type === 'abort_completed' && ev.metrics) {
+    const m = ev.metrics;
+    p.push(
+      `reação <b>${m.t_reaction_ms.toFixed(3)} ms</b>`,
+      `mitig <b>${m.t_mitigation_ms.toFixed(3)} ms</b>`,
+      `total <b>${m.t_abort_total_ms.toFixed(3)} ms</b>`
+    );
+  }
+  if (ev.type === 'benchmark_progress')
+    p.push(
+      `ciclo <b>${ev.current}/${ev.total}</b>`,
+      ev.metrics ? `reação <span class="hi">${ev.metrics.t_reaction_ms.toFixed(2)} ms</span>` : ''
+    );
+  if (ev.abort_id)
+    p.push(`<span class="uuid">${esc(ev.abort_id.slice(0,8))}…</span>`);
+  return p.filter(Boolean).join('&ensp;·&ensp;');
+}
+
+function addEventLog(ev) {
+  if (ev.type === 'ping') return;
+
+  const box = document.getElementById('log-box');
+  document.getElementById('log-empty')?.remove();
+
+  eventCount++;
+  document.getElementById('log-count').textContent =
+    `(${eventCount} evento${eventCount !== 1 ? 's' : ''})`;
+
+  const atBottom = box.scrollHeight - box.clientHeight - box.scrollTop < 50;
+
+  // Trim oldest if over cap
+  const entries = box.querySelectorAll('.log-entry');
+  if (entries.length >= MAX_LOG) entries[0].remove();
+
+  const hidden = logFilter === 'compact' && COMPACT_HIDE.has(ev.type);
+
+  const row = document.createElement('div');
+  row.className = `log-entry t-${ev.type}`;
+  row.dataset.type = ev.type;
+  row.style.display = hidden ? 'none' : '';
+  row.innerHTML =
+    `<span class="log-time">${fmtTime(ev.timestamp)}</span>` +
+    `<span class="log-badge b-${ev.type}">${esc(ev.type.replace(/_/g,' '))}</span>` +
+    `<span class="log-detail">${buildDetail(ev)}</span>`;
+  box.appendChild(row);
+
+  if (atBottom && !hidden) box.scrollTop = box.scrollHeight;
+}
+
+function clearLog() {
+  document.getElementById('log-box').innerHTML =
+    '<div class="log-empty" id="log-empty">Log limpo.</div>';
+  eventCount = 0;
+  document.getElementById('log-count').textContent = '(0 eventos)';
+}
+
+// ── SSE ────────────────────────────────────────────────────────
+function connectSSE() {
+  setConn('connecting', 'Conectando…');
+  const es = new EventSource('/events');
+  es.onopen  = () => setConn('connected', 'Conectado');
+  es.onerror = () => { setConn('error', 'Desconectado'); es.close(); setTimeout(connectSSE, 3000); };
+
+  const TYPES = [
+    'state_changed','abort_requested','abort_started','abort_completed','abort_error',
+    'benchmark_started','benchmark_progress','benchmark_completed',
+    'waypoint_progress','ping'
+  ];
+
+  TYPES.forEach(type => {
+    es.addEventListener(type, e => {
+      let ev;
+      try { ev = JSON.parse(e.data); } catch { return; }
+      ev.type = ev.type || type;
+
+      if (ev.state)    updateState(ev.state);
+      if (ev.abort_id) updateCycleId(ev.abort_id);
+      if (ev.metrics)  updateMetrics(ev.metrics);
+
+      if (type === 'benchmark_started')    benchStarted(ev.total);
+      if (type === 'benchmark_progress')   benchProgress(ev.current, ev.total, ev.metrics);
+      if (type === 'benchmark_completed')  benchCompleted(ev.total);
+
+      if (type === 'waypoint_progress')
+        updateMissionProgress(ev.waypoint_current, ev.waypoint_total);
+
+      addEventLog(ev);
+    });
+  });
+}
+
+// ── API ────────────────────────────────────────────────────────
+async function api(path, method='POST') {
+  try {
+    const r = await fetch(path, { method });
+    if (!r.ok) { const b = await r.json().catch(()=>({})); alert(`Erro ${r.status}: ${b.detail||r.statusText}`); return null; }
+    return r.json();
+  } catch(e) { alert(`Falha de rede: ${e.message}`); return null; }
+}
+
+async function doStart()   { const d=await api('/start');   if(d){updateState(d.state);updateCycleId(d.abort_id);clearMetrics();} }
+async function doAbort()   { const d=await api('/abort');   if(d){updateState(d.state);if(d.metrics)updateMetrics(d.metrics);} }
+async function doRecover() { const d=await api('/recover'); if(d){updateState(d.state);updateCycleId(null);} }
+
+// ── Init ────────────────────────────────────────────────────────
+(async () => {
+  const s = await fetch('/status').then(r=>r.json()).catch(()=>null);
+  if (s) {
+    updateState(s.state);
+    if (s.abort_id) updateCycleId(s.abort_id);
+    if (s.metrics)  updateMetrics(s.metrics);
+  }
+  connectSSE();
+})();
+</script>
+</body>
+</html>

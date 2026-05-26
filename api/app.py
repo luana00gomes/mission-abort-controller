@@ -14,12 +14,19 @@ Modo de criação:
 
 import asyncio
 import json
+import os
 import queue
 from typing import AsyncGenerator
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from sse_starlette.sse import EventSourceResponse
 from loguru import logger
+
+_FRONTEND_HTML = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "frontend", "index.html",
+)
 
 from config import SIMULATION_MODE, COIL_SYSTEM_OK, REDIS_HOST, REDIS_PORT, REDIS_DB
 from interfaces.plc_mock import PLCMock
@@ -63,6 +70,14 @@ def create_app(
         description="Controle de aborto seguro de missões — UFSC TCC Luana Gomes",
         version="1.0.0",
     )
+
+    # ----------------------------------------------------------------
+    # Frontend
+    # ----------------------------------------------------------------
+
+    @app.get("/", include_in_schema=False)
+    async def frontend():
+        return FileResponse(_FRONTEND_HTML)
 
     # ----------------------------------------------------------------
     # SSE
